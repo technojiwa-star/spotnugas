@@ -189,11 +189,6 @@ class ReviewRepository {
       isMockDemonstration: false,
     );
 
-    // Update local cache & notify
-    final placeMap = _reviewCache.putIfAbsent(placeId, () => {});
-    placeMap[user.uid] = review;
-    _notifyController(placeId);
-
     if (_isFirebaseReady) {
       try {
         await _reviewsCol(placeId).doc(user.uid).set(review.toMap());
@@ -213,6 +208,11 @@ class ReviewRepository {
         throw ReviewException('Gagal mengirim review: $e');
       }
     }
+
+    // Update local cache & notify only after remote persistence succeeds (or in local fallback mode)
+    final placeMap = _reviewCache.putIfAbsent(placeId, () => {});
+    placeMap[user.uid] = review;
+    _notifyController(placeId);
 
     return review;
   }
@@ -276,10 +276,6 @@ class ReviewRepository {
       isMockDemonstration: false,
     );
 
-    final placeMap = _reviewCache.putIfAbsent(placeId, () => {});
-    placeMap[user.uid] = updated;
-    _notifyController(placeId);
-
     if (_isFirebaseReady) {
       try {
         await _reviewsCol(placeId).doc(user.uid).update({
@@ -308,6 +304,10 @@ class ReviewRepository {
       }
     }
 
+    final placeMap = _reviewCache.putIfAbsent(placeId, () => {});
+    placeMap[user.uid] = updated;
+    _notifyController(placeId);
+
     return updated;
   }
 
@@ -316,10 +316,6 @@ class ReviewRepository {
     required String placeId,
     required String userId,
   }) async {
-    final placeMap = _reviewCache[placeId];
-    placeMap?.remove(userId);
-    _notifyController(placeId);
-
     if (_isFirebaseReady) {
       try {
         await _reviewsCol(placeId).doc(userId).delete();
@@ -333,6 +329,10 @@ class ReviewRepository {
         throw ReviewException('Gagal menghapus review: $e');
       }
     }
+
+    final placeMap = _reviewCache[placeId];
+    placeMap?.remove(userId);
+    _notifyController(placeId);
   }
 
   /// Computes updated Skor Nugas taking into account newly published or updated reviews.

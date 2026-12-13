@@ -5,6 +5,7 @@ import '../config/geoapify_config.dart';
 import '../constants/app_colors.dart';
 import '../data/dummy_data.dart';
 import '../models/place.dart';
+import '../models/saved_place_item.dart';
 import '../providers/place_provider.dart';
 import '../constants/app_location.dart';
 import '../providers/location_provider.dart';
@@ -44,7 +45,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     });
   }
 
-  Future<void> _loadPlaces() async {
+  Future<void> _loadPlaces({bool clearExisting = false}) async {
     if (!mounted) return;
     final generation = ++_loadGeneration;
     final locState = ref.read(currentLocationProvider);
@@ -58,7 +59,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
     try {
       setState(() {
-        _places = [];
+        if (clearExisting || _places.isEmpty) {
+          _places = [];
+        }
         _isLoading = true;
         _errorMessage = null;
       });
@@ -89,10 +92,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         debugPrint('[SpotNugas][HomeScreen] _loadPlaces failed');
       }
       if (mounted && generation == _loadGeneration) {
+        final hasExisting = _places.isNotEmpty;
         setState(() {
-          _errorMessage = 'Periksa koneksi internet lalu coba lagi.';
+          if (!hasExisting) {
+            _errorMessage = 'Periksa koneksi internet lalu coba lagi.';
+          }
           _isLoading = false;
         });
+        if (hasExisting) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Gagal memperbarui data tempat. Periksa koneksi lalu coba lagi.',
+              ),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
       }
     }
   }
@@ -109,16 +125,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  Future<void> _toggleBookmark(Place place) async {
-    final nextSaved = !place.isSaved;
-    setState(() {
-      place.isSaved = nextSaved;
-    });
+  bool _isPlaceSaved(Place place, Set<String> savedIds) =>
+      place.isGeoapify ? savedIds.contains(place.id) : (savedIds.contains(place.id) || place.isSaved);
+
+  Future<void> _toggleBookmark(Place place, {bool? currentSaved}) async {
+    if (ref.read(savingBookmarkIdsProvider).contains(place.id)) return;
+    final nextSaved = !(currentSaved ?? place.isSaved);
     try {
       await ref
           .read(savedPlacesControllerProvider.notifier)
           .setSaved(place, nextSaved);
-    } catch (_) {}
+      if (mounted) {
+        setState(() {
+          place.isSaved = nextSaved;
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal memperbarui tersimpan: $e'),
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -296,7 +328,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (previous?.coordinates != next.coordinates ||
           previous?.hasSelectedLocation != next.hasSelectedLocation ||
           (previous?.isLoading == true && !next.isLoading && _places.isEmpty)) {
-        _loadPlaces();
+        _loadPlaces(clearExisting: true);
       }
     });
 
@@ -307,6 +339,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     final locationState = ref.watch(currentLocationProvider);
     final locationLabel = locationState.label;
+    final savingBookmarkIds = ref.watch(savingBookmarkIdsProvider);
+    final savedItems = ref.watch(savedPlacesStreamProvider).maybeWhen(
+      data: (items) => items,
+      orElse: () => const <SavedPlaceItem>[],
+    );
+    final savedIds = savedItems.map((i) => i.placeId).toSet();
 
     return Scaffold(
       backgroundColor: AppColors.lightCreamBackground,
@@ -800,11 +838,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   // Featured Place
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: PlaceCard(
-                      place: _places.first,
-                      cardType: PlaceCardType.vertical,
-                      onTap: () => _openPlaceDetail(_places.first),
-                      onBookmarkToggle: () => _toggleBookmark(_places.first),
+                    child: Builder(
+                      builder: (_) {
+                        final firstSaved = _isPlaceSaved(
+                          _places.first,
+                          savedIds,
+                        );
+                        return PlaceCard(
+                          place: _places.first,
+                          cardType: PlaceCardType.vertical,
+                          isSavedOverride: firstSaved,
+                          isBookmarkLoading: savingBookmarkIds.contains(
+                            _places.first.id,
+                          ),
+                          onTap: () => _openPlaceDetail(_places.first),
+                          onBookmarkToggle: () => _toggleBookmark(
+                            _places.first,
+                            currentSaved: firstSaved,
+                          ),
+                        );
+                      },
                     ),
                   ),
 
@@ -841,11 +894,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       itemCount: _places.length,
                       itemBuilder: (context, index) {
                         final place = _places[index];
+                        final saved = _isPlaceSaved(place, savedIds);
                         return PlaceCard(
                           place: place,
                           cardType: PlaceCardType.horizontal,
+                          isSavedOverride: saved,
+                          isBookmarkLoading: savingBookmarkIds.contains(place.id),
                           onTap: () => _openPlaceDetail(place),
-                          onBookmarkToggle: () => _toggleBookmark(place),
+                          onBookmarkToggle: () =>
+                              _toggleBookmark(place, currentSaved: saved),
                         );
                       },
                     ),
@@ -868,11 +925,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 20),
                       child: Column(
                         children: filteredPlaces.skip(1).take(5).map((place) {
+                          final saved = _isPlaceSaved(place, savedIds);
                           return PlaceCard(
                             place: place,
                             cardType: PlaceCardType.vertical,
+                            isSavedOverride: saved,
+                            isBookmarkLoading: savingBookmarkIds.contains(
+                              place.id,
+                            ),
                             onTap: () => _openPlaceDetail(place),
-                            onBookmarkToggle: () => _toggleBookmark(place),
+                            onBookmarkToggle: () =>
+                                _toggleBookmark(place, currentSaved: saved),
                           );
                         }).toList(),
                       ),

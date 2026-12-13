@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../config/geoapify_config.dart';
 import '../constants/app_colors.dart';
 import '../models/place.dart';
+import '../models/saved_place_item.dart';
 import '../providers/location_provider.dart';
 import '../providers/place_provider.dart';
 import '../providers/saved_places_provider.dart';
@@ -37,6 +39,8 @@ class _ExploreMapScreenState extends ConsumerState<ExploreMapScreen> {
   bool _isLoading = false;
   String? _errorMessage;
   int _loadGeneration = 0;
+  GeoCoordinates? _inFlightOrigin;
+  Future<void>? _activeLoadFuture;
   bool _showStudyHotspotsOnly = false;
 
   final List<String> _filters = [
@@ -53,6 +57,7 @@ class _ExploreMapScreenState extends ConsumerState<ExploreMapScreen> {
   void initState() {
     super.initState();
     _searchController.addListener(() {
+      if (!mounted) return;
       final text = _searchController.text;
       if (text != _searchQuery) {
         setState(() {
@@ -77,41 +82,87 @@ class _ExploreMapScreenState extends ConsumerState<ExploreMapScreen> {
     super.dispose();
   }
 
-  Future<void> _loadPlaces() async {
+  Future<void> _loadPlaces({bool clearExisting = false}) async {
     if (!mounted) return;
-    final generation = ++_loadGeneration;
     final location = ref.read(currentLocationProvider);
-    setState(() {
-      _places = [];
-      _selectedPlace = null;
-      _errorMessage = null;
-      _isLoading = location.hasSelectedLocation;
-    });
-    if (!location.hasSelectedLocation) return;
-
-    try {
-      final repo = ref.read(placeRepositoryProvider);
-      final places = await repo.getNearbyPlaces(origin: location.coordinates);
-      if (mounted && generation == _loadGeneration) {
-        setState(() {
-          _places = places;
-          final filtered = _filteredPlaces;
-          if (_selectedPlace == null ||
-              !filtered.any((p) => p.id == _selectedPlace!.id)) {
-            _selectedPlace = filtered.isNotEmpty ? filtered.first : null;
-          }
-          _isLoading = false;
-        });
-      }
-    } catch (_) {
-      if (mounted && generation == _loadGeneration) {
-        setState(() {
-          _errorMessage =
-              'Gagal memuat tempat nugas. Periksa koneksi lalu coba lagi.';
-          _isLoading = false;
-        });
-      }
+    if (!location.hasSelectedLocation) {
+      ++_loadGeneration;
+      setState(() {
+        _places = [];
+        _selectedPlace = null;
+        _errorMessage = null;
+        _isLoading = false;
+      });
+      _inFlightOrigin = null;
+      _activeLoadFuture = null;
+      return;
     }
+
+    if (_isLoading &&
+        !clearExisting &&
+        _inFlightOrigin == location.coordinates &&
+        _activeLoadFuture != null) {
+      return _activeLoadFuture!;
+    }
+
+    final generation = ++_loadGeneration;
+    _inFlightOrigin = location.coordinates;
+
+    setState(() {
+      if (clearExisting || _places.isEmpty) {
+        _places = [];
+        _selectedPlace = null;
+      }
+      _errorMessage = null;
+      _isLoading = true;
+    });
+
+    final future = () async {
+      try {
+        final repo = ref.read(placeRepositoryProvider);
+        final places = await repo.getNearbyPlaces(origin: location.coordinates);
+        if (mounted && generation == _loadGeneration) {
+          setState(() {
+            _places = places;
+            final filtered = _filteredPlaces;
+            if (_selectedPlace == null ||
+                !filtered.any((p) => p.id == _selectedPlace!.id)) {
+              _selectedPlace = filtered.isNotEmpty ? filtered.first : null;
+            }
+            _isLoading = false;
+          });
+        }
+      } catch (_) {
+        if (mounted && generation == _loadGeneration) {
+          final hasExisting = _places.isNotEmpty;
+          setState(() {
+            if (!hasExisting) {
+              _errorMessage =
+                  'Gagal memuat tempat nugas. Periksa koneksi lalu coba lagi.';
+            }
+            _isLoading = false;
+          });
+          if (hasExisting) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Gagal memperbarui data tempat. Periksa koneksi lalu coba lagi.',
+                ),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          }
+        }
+      } finally {
+        if (generation == _loadGeneration) {
+          _inFlightOrigin = null;
+          _activeLoadFuture = null;
+        }
+      }
+    }();
+
+    _activeLoadFuture = future;
+    return future;
   }
 
   List<Place> get _filteredPlaces {
@@ -339,7 +390,7 @@ class _ExploreMapScreenState extends ConsumerState<ExploreMapScreen> {
     ref.listen<LocationState>(currentLocationProvider, (prev, next) {
       if (prev?.coordinates != next.coordinates ||
           prev?.hasSelectedLocation != next.hasSelectedLocation) {
-        _loadPlaces();
+        _loadPlaces(clearExisting: true);
         if (next.hasSelectedLocation) {
           try {
             _mapController.move(
@@ -1133,6 +1184,99 @@ class _ExploreMapScreenState extends ConsumerState<ExploreMapScreen> {
 
   // Selected Place Bottom Card in Map View (Rich Venue Preview Card)
   Widget _buildBottomSelectedCard() {
+    if (_isLoading && _places.isEmpty) {
+      return Container(
+        key: const Key('explore_map_card_skeleton'),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: AppColors.cardBorder),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.10),
+              blurRadius: 16,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 70,
+                  height: 70,
+                  decoration: BoxDecoration(
+                    color: AppColors.lightCream,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 110,
+                        height: 16,
+                        decoration: BoxDecoration(
+                          color: AppColors.lightCream,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        height: 16,
+                        decoration: BoxDecoration(
+                          color: AppColors.lightCream,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        width: 140,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          color: AppColors.lightCream,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: AppColors.lightCream,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  width: 92,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: AppColors.lightCream,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
     final place = _selectedPlace;
     if (place == null || _filteredPlaces.isEmpty) {
       if (_filteredPlaces.isEmpty) {
@@ -1315,8 +1459,8 @@ class _ExploreMapScreenState extends ConsumerState<ExploreMapScreen> {
     final isNetwork =
         imgUrl.startsWith('http://') || imgUrl.startsWith('https://');
 
-    if (imgUrl.isEmpty) {
-      return Container(
+    Widget fallbackThumbnail() {
+      final iconBox = Container(
         width: 70,
         height: 70,
         color: AppColors.warmBeigeLight,
@@ -1326,6 +1470,20 @@ class _ExploreMapScreenState extends ConsumerState<ExploreMapScreen> {
           size: 28,
         ),
       );
+      if (kIsWeb) {
+        return Image.asset(
+          PlaceCard.webPlaceholderAsset,
+          width: 70,
+          height: 70,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stackTrace) => iconBox,
+        );
+      }
+      return iconBox;
+    }
+
+    if (imgUrl.isEmpty) {
+      return fallbackThumbnail();
     }
 
     if (isNetwork) {
@@ -1334,16 +1492,7 @@ class _ExploreMapScreenState extends ConsumerState<ExploreMapScreen> {
         width: 70,
         height: 70,
         fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) => Container(
-          width: 70,
-          height: 70,
-          color: AppColors.warmBeigeLight,
-          child: const Icon(
-            Icons.coffee_rounded,
-            color: AppColors.primaryTeal,
-            size: 28,
-          ),
-        ),
+        errorBuilder: (context, error, stackTrace) => fallbackThumbnail(),
       );
     }
 
@@ -1352,35 +1501,61 @@ class _ExploreMapScreenState extends ConsumerState<ExploreMapScreen> {
       width: 70,
       height: 70,
       fit: BoxFit.cover,
-      errorBuilder: (context, error, stackTrace) => Container(
-        width: 70,
-        height: 70,
-        color: AppColors.warmBeigeLight,
-        child: const Icon(
-          Icons.coffee_rounded,
-          color: AppColors.primaryTeal,
-          size: 28,
-        ),
-      ),
+      errorBuilder: (context, error, stackTrace) => fallbackThumbnail(),
     );
   }
 
   // Alternative List View
   Widget _buildListView() {
+    if (_isLoading && _places.isEmpty) {
+      return ListView.builder(
+        key: const Key('explore_list_skeleton'),
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+        itemCount: 3,
+        itemBuilder: (_, _) => const PlaceCardSkeleton(),
+      );
+    }
+
     final filtered = _filteredPlaces;
 
     if (filtered.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: _buildDiscoveryState(),
+      return RefreshIndicator(
+        onRefresh: _loadPlaces,
+        color: AppColors.primaryTeal,
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics(),
+            ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: _buildDiscoveryState(),
+                ),
+              ),
+            ),
+          ),
         ),
       );
     }
+
+    final savingBookmarkIds = ref.watch(savingBookmarkIdsProvider);
+    final savedItems = ref.watch(savedPlacesStreamProvider).maybeWhen(
+      data: (items) => items,
+      orElse: () => const <SavedPlaceItem>[],
+    );
+    final savedIds = savedItems.map((i) => i.placeId).toSet();
+
     return RefreshIndicator(
       onRefresh: _loadPlaces,
       color: AppColors.primaryTeal,
       child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
         itemCount: filtered.length + 1,
         itemBuilder: (context, index) {
@@ -1396,20 +1571,40 @@ class _ExploreMapScreenState extends ConsumerState<ExploreMapScreen> {
             );
           }
           final place = filtered[index];
+          final currentSaved = place.isGeoapify
+              ? savedIds.contains(place.id)
+              : (savedIds.contains(place.id) || place.isSaved);
           return PlaceCard(
             place: place,
             cardType: PlaceCardType.vertical,
+            isSavedOverride: currentSaved,
+            isBookmarkLoading: savingBookmarkIds.contains(place.id),
             onTap: () => _openPlaceDetail(place),
             onBookmarkToggle: () async {
-              final nextSaved = !place.isSaved;
-              setState(() {
-                place.isSaved = nextSaved;
-              });
+              if (ref.read(savingBookmarkIdsProvider).contains(place.id)) {
+                return;
+              }
+              final nextSaved = !currentSaved;
               try {
                 await ref
                     .read(savedPlacesControllerProvider.notifier)
                     .setSaved(place, nextSaved);
-              } catch (_) {}
+                if (mounted) {
+                  setState(() {
+                    place.isSaved = nextSaved;
+                  });
+                }
+              } catch (e) {
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Gagal memperbarui tersimpan: $e'),
+                    backgroundColor: Colors.redAccent,
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+                return;
+              }
               if (!context.mounted) return;
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(

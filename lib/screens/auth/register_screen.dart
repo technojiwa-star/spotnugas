@@ -5,6 +5,8 @@ import '../../providers/auth_provider.dart';
 import '../location_permission_screen.dart';
 import '../main_navigation_screen.dart';
 
+enum _RegisterAction { none, email, google }
+
 class RegisterScreen extends ConsumerStatefulWidget {
   final bool isFirstTime;
 
@@ -22,7 +24,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   final _confirmPasswordController = TextEditingController();
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
-  bool _isLoading = false;
+  _RegisterAction _activeAction = _RegisterAction.none;
+
+  bool get _isLoading => _activeAction != _RegisterAction.none;
 
   @override
   void dispose() {
@@ -82,8 +86,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   }
 
   Future<void> _handleRegister() async {
+    if (_isLoading) return;
     if (!_formKey.currentState!.validate()) return;
-    setState(() => _isLoading = true);
+    setState(() => _activeAction = _RegisterAction.email);
 
     try {
       final profile = await ref
@@ -105,12 +110,13 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     } catch (e) {
       _showError(e.toString());
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) setState(() => _activeAction = _RegisterAction.none);
     }
   }
 
   Future<void> _handleGoogleLogin() async {
-    setState(() => _isLoading = true);
+    if (_isLoading) return;
+    setState(() => _activeAction = _RegisterAction.google);
     try {
       final profile = await ref
           .read(authControllerProvider.notifier)
@@ -127,7 +133,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     } catch (e) {
       _showError(e.toString());
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) setState(() => _activeAction = _RegisterAction.none);
     }
   }
 
@@ -181,6 +187,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                       // Name field
                       TextFormField(
                         controller: _nameController,
+                        enabled: !_isLoading,
                         textCapitalization: TextCapitalization.words,
                         decoration: InputDecoration(
                           labelText: 'Nama Lengkap',
@@ -226,6 +233,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                       // Email field
                       TextFormField(
                         controller: _emailController,
+                        enabled: !_isLoading,
                         keyboardType: TextInputType.emailAddress,
                         decoration: InputDecoration(
                           labelText: 'Email',
@@ -271,6 +279,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                       // Password field
                       TextFormField(
                         controller: _passwordController,
+                        enabled: !_isLoading,
                         obscureText: _obscurePassword,
                         decoration: InputDecoration(
                           labelText: 'Kata Sandi',
@@ -329,6 +338,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                       // Confirm Password field
                       TextFormField(
                         controller: _confirmPasswordController,
+                        enabled: !_isLoading,
                         obscureText: _obscureConfirmPassword,
                         decoration: InputDecoration(
                           labelText: 'Konfirmasi Kata Sandi',
@@ -399,7 +409,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                             ),
                             elevation: 0,
                           ),
-                          child: _isLoading
+                          child: _activeAction == _RegisterAction.email
                               ? const SizedBox(
                                   width: 22,
                                   height: 22,
@@ -463,29 +473,38 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                         borderRadius: BorderRadius.circular(16),
                       ),
                     ),
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.g_mobiledata_rounded,
-                          size: 28,
-                          color: AppColors.terracottaBrown,
-                        ),
-                        SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            'Daftar dengan Google',
-                            style: TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textDark,
+                    child: _activeAction == _RegisterAction.google
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: AppColors.primaryTeal,
                             ),
-                            overflow: TextOverflow.ellipsis,
+                          )
+                        : const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.g_mobiledata_rounded,
+                                size: 28,
+                                color: AppColors.terracottaBrown,
+                              ),
+                              SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  'Daftar dengan Google',
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textDark,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                      ],
-                    ),
                   ),
                 ),
                 const SizedBox(height: 24),
@@ -503,7 +522,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                       ),
                     ),
                     GestureDetector(
-                      onTap: () => Navigator.pop(context),
+                      onTap: _isLoading ? null : () => Navigator.pop(context),
                       child: const Text(
                         'Masuk di sini',
                         style: TextStyle(

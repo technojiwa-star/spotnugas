@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../constants/app_colors.dart';
 import '../../providers/auth_provider.dart';
+import '../../widgets/owned_text_controller.dart';
 import '../location_permission_screen.dart';
 import '../main_navigation_screen.dart';
 import 'register_screen.dart';
+
+enum _LoginAction { none, email, google, guest }
 
 class LoginScreen extends ConsumerStatefulWidget {
   final bool isFirstTime;
@@ -20,7 +23,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
-  bool _isLoading = false;
+  _LoginAction _activeAction = _LoginAction.none;
+
+  bool get _isLoading => _activeAction != _LoginAction.none;
 
   @override
   void dispose() {
@@ -108,8 +113,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _handleEmailLogin() async {
+    if (_isLoading) return;
     if (!_formKey.currentState!.validate()) return;
-    setState(() => _isLoading = true);
+    setState(() => _activeAction = _LoginAction.email);
 
     try {
       final profile = await ref
@@ -130,12 +136,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     } catch (e) {
       _showError(e.toString());
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) setState(() => _activeAction = _LoginAction.none);
     }
   }
 
   Future<void> _handleGoogleLogin() async {
-    setState(() => _isLoading = true);
+    if (_isLoading) return;
+    setState(() => _activeAction = _LoginAction.google);
     try {
       final profile = await ref
           .read(authControllerProvider.notifier)
@@ -152,12 +159,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     } catch (e) {
       _showError(e.toString());
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) setState(() => _activeAction = _LoginAction.none);
     }
   }
 
   Future<void> _handleGuestLogin() async {
-    setState(() => _isLoading = true);
+    if (_isLoading) return;
+    setState(() => _activeAction = _LoginAction.guest);
     try {
       final profile = await ref
           .read(authControllerProvider.notifier)
@@ -174,14 +182,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     } catch (e) {
       _showError(e.toString());
     } finally {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) setState(() => _activeAction = _LoginAction.none);
     }
   }
 
   void _showForgotPasswordModal() {
-    final resetEmailController = TextEditingController(
-      text: _emailController.text.trim(),
-    );
     bool isSending = false;
 
     showModalBottomSheet(
@@ -192,8 +197,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (modalContext) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
+        return OwnedTextController(
+          initialText: _emailController.text.trim(),
+          builder: (_, resetEmailController) => StatefulBuilder(
+            builder: (context, setModalState) {
             return Padding(
               padding: EdgeInsets.only(
                 left: 24,
@@ -267,26 +274,34 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       onPressed: isSending
                           ? null
                           : () async {
+                              if (isSending) return;
                               final email = resetEmailController.text.trim();
                               if (email.isEmpty || !email.contains('@')) {
                                 _showError('Masukkan email yang valid.');
                                 return;
                               }
                               setModalState(() => isSending = true);
-                              final success = await ref
-                                  .read(authControllerProvider.notifier)
-                                  .sendPasswordResetEmail(email);
-                              setModalState(() => isSending = false);
+                              try {
+                                final success = await ref
+                                    .read(authControllerProvider.notifier)
+                                    .sendPasswordResetEmail(email);
 
-                              if (success && modalContext.mounted) {
-                                Navigator.of(modalContext).pop();
-                                _showSuccess(
-                                  'Tautan reset kata sandi telah dikirim ke $email.',
-                                );
-                              } else if (mounted) {
-                                final state = ref.read(authControllerProvider);
-                                if (state.hasError) {
-                                  _showError(state.error.toString());
+                                if (success && modalContext.mounted) {
+                                  Navigator.of(modalContext).pop();
+                                  _showSuccess(
+                                    'Tautan reset kata sandi telah dikirim ke $email.',
+                                  );
+                                } else if (mounted) {
+                                  final state = ref.read(
+                                    authControllerProvider,
+                                  );
+                                  if (state.hasError) {
+                                    _showError(state.error.toString());
+                                  }
+                                }
+                              } finally {
+                                if (modalContext.mounted) {
+                                  setModalState(() => isSending = false);
                                 }
                               }
                             },
@@ -319,6 +334,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               ),
             );
           },
+        ),
         );
       },
     );
@@ -409,6 +425,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       // Email field
                       TextFormField(
                         controller: _emailController,
+                        enabled: !_isLoading,
                         keyboardType: TextInputType.emailAddress,
                         decoration: InputDecoration(
                           labelText: 'Email',
@@ -454,6 +471,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       // Password field
                       TextFormField(
                         controller: _passwordController,
+                        enabled: !_isLoading,
                         obscureText: _obscurePassword,
                         decoration: InputDecoration(
                           labelText: 'Kata Sandi',
@@ -513,7 +531,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       Align(
                         alignment: Alignment.centerRight,
                         child: TextButton(
-                          onPressed: _showForgotPasswordModal,
+                          onPressed: _isLoading
+                              ? null
+                              : _showForgotPasswordModal,
                           child: const Text(
                             'Lupa kata sandi?',
                             style: TextStyle(
@@ -540,7 +560,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             ),
                             elevation: 0,
                           ),
-                          child: _isLoading
+                          child: _activeAction == _LoginAction.email
                               ? const SizedBox(
                                   width: 22,
                                   height: 22,
@@ -604,29 +624,38 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         borderRadius: BorderRadius.circular(16),
                       ),
                     ),
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.g_mobiledata_rounded,
-                          size: 28,
-                          color: AppColors.terracottaBrown,
-                        ),
-                        SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            'Masuk dengan Google',
-                            style: TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textDark,
+                    child: _activeAction == _LoginAction.google
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: AppColors.primaryTeal,
                             ),
-                            overflow: TextOverflow.ellipsis,
+                          )
+                        : const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.g_mobiledata_rounded,
+                                size: 28,
+                                color: AppColors.terracottaBrown,
+                              ),
+                              SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  'Masuk dengan Google',
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textDark,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                      ],
-                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -648,29 +677,38 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                       ),
                     ),
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.person_outline_rounded,
-                          size: 18,
-                          color: AppColors.primaryTealDark,
-                        ),
-                        SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            'Lanjutkan sebagai Tamu',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
+                    child: _activeAction == _LoginAction.guest
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
                               color: AppColors.primaryTealDark,
                             ),
-                            overflow: TextOverflow.ellipsis,
+                          )
+                        : const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.person_outline_rounded,
+                                size: 18,
+                                color: AppColors.primaryTealDark,
+                              ),
+                              SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  'Lanjutkan sebagai Tamu',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.primaryTealDark,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                      ],
-                    ),
                   ),
                 ),
                 const SizedBox(height: 24),
@@ -688,15 +726,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                     ),
                     GestureDetector(
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) =>
-                                RegisterScreen(isFirstTime: widget.isFirstTime),
-                          ),
-                        );
-                      },
+                      onTap: _isLoading
+                          ? null
+                          : () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => RegisterScreen(
+                                    isFirstTime: widget.isFirstTime,
+                                  ),
+                                ),
+                              );
+                            },
                       child: const Text(
                         'Daftar Sekarang',
                         style: TextStyle(

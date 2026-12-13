@@ -117,12 +117,9 @@ class AuthRepository {
     }
 
     if (!_isFirebaseReady) {
-      return UserProfile(
-        uid: 'test_uid',
-        name: cleanEmail.split('@').first,
-        email: cleanEmail,
-        isGuest: false,
-        onboardingCompleted: true,
+      throw const AuthException(
+        'Layanan Firebase belum terinisialisasi. Tidak dapat masuk saat ini.',
+        code: 'firebase-not-initialized',
       );
     }
 
@@ -187,12 +184,9 @@ class AuthRepository {
     }
 
     if (!_isFirebaseReady) {
-      return UserProfile(
-        uid: 'test_uid',
-        name: cleanName,
-        email: cleanEmail,
-        isGuest: false,
-        onboardingCompleted: true,
+      throw const AuthException(
+        'Layanan Firebase belum terinisialisasi. Pendaftaran tidak dapat diproses.',
+        code: 'firebase-not-initialized',
       );
     }
 
@@ -340,10 +334,16 @@ class AuthRepository {
         onboardingCompleted: true,
       );
 
-      await _firestore
-          .collection('users')
-          .doc(user.uid)
-          .set(guestProfile.toFirestoreCreate(), SetOptions(merge: true));
+      final userDocRef = _firestore.collection('users').doc(user.uid);
+      final existingUserDoc = await userDocRef.get();
+      if (!existingUserDoc.exists) {
+        await userDocRef.set(guestProfile.toFirestoreCreate());
+      } else {
+        await userDocRef.update({
+          'isGuest': true,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
 
       return guestProfile;
     } on FirebaseAuthException catch (e) {

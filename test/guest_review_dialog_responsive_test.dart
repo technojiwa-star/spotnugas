@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:spot_nugas/data/place_mock_data.dart';
+import 'package:spot_nugas/models/place.dart';
+import 'package:spot_nugas/models/place_review_model.dart';
 import 'package:spot_nugas/models/user_profile.dart';
 import 'package:spot_nugas/providers/auth_provider.dart';
 import 'package:spot_nugas/providers/review_provider.dart';
@@ -365,6 +368,26 @@ void main() {
         await tester.tap(submitBtn);
         await tester.pumpAndSettle();
 
+        // Confirmation dialog appears before saving
+        expect(
+          find.text('Apakah kamu yakin ingin mengirim review ini?'),
+          findsOneWidget,
+        );
+        expect(find.text('Rating: 5.0 / 5.0'), findsOneWidget);
+        expect(
+          find.text('Tempat nugas nyaman, wifi cepat dan colokan banyak.'),
+          findsNWidgets(2), // once in TextField, once in confirmation summary
+        );
+        expect(find.text('Periksa Lagi'), findsOneWidget);
+        expect(find.text('Ya, Kirim'), findsOneWidget);
+        expect(
+          await reviewRepo.getUserReview(place.id, registeredUser.uid),
+          isNull,
+        );
+
+        await tester.tap(find.text('Ya, Kirim'));
+        await tester.pumpAndSettle();
+
         expect(find.text('Review berhasil dipublikasikan!'), findsOneWidget);
         final saved = await reviewRepo.getUserReview(
           place.id,
@@ -378,5 +401,415 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'Tapping Periksa Lagi closes confirmation dialog and preserves form values',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        const registeredUser = UserProfile(
+          uid: 'reg_user_cancel_test',
+          name: 'Siti Aminah',
+          email: 'siti@example.com',
+          isGuest: false,
+        );
+
+        final place = PlaceMockData.places.first;
+        final reviewRepo = ReviewRepository();
+        addTearDown(reviewRepo.clearAll);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              currentUserProfileProvider.overrideWith(
+                (ref) => Stream.value(registeredUser),
+              ),
+              reviewRepositoryProvider.overrideWithValue(reviewRepo),
+            ],
+            child: MaterialApp(home: PlaceDetailScreen(place: place)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final writeReviewBtn = find.widgetWithText(
+          ElevatedButton,
+          'Tulis Review',
+        );
+        await tester.ensureVisible(writeReviewBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(writeReviewBtn);
+        await tester.pumpAndSettle();
+
+        // Change rating from 5.0 to 4.0 (tap 4th star inside bottom sheet)
+        final starButtons = find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byIcon(Icons.star_rounded),
+        );
+        await tester.ensureVisible(starButtons.at(3));
+        await tester.pumpAndSettle();
+        await tester.tap(starButtons.at(3));
+        await tester.pumpAndSettle();
+        expect(find.text('4.0 / 5.0'), findsOneWidget);
+
+        await tester.enterText(
+          find.byType(TextField),
+          'Meja luas tapi agak ramai sore hari.',
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Kirim Review'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Apakah kamu yakin ingin mengirim review ini?'),
+          findsOneWidget,
+        );
+        expect(find.text('Rating: 4.0 / 5.0'), findsOneWidget);
+
+        await tester.tap(find.text('Periksa Lagi'));
+        await tester.pumpAndSettle();
+
+        // Dialog dismissed, bottom sheet and inputs preserved, nothing saved
+        expect(
+          find.text('Apakah kamu yakin ingin mengirim review ini?'),
+          findsNothing,
+        );
+        expect(find.text('Tulis Review Tempat'), findsOneWidget);
+        expect(find.text('4.0 / 5.0'), findsOneWidget);
+        expect(
+          find.text('Meja luas tapi agak ramai sore hari.'),
+          findsOneWidget,
+        );
+        expect(
+          await reviewRepo.getUserReview(place.id, registeredUser.uid),
+          isNull,
+        );
+      },
+    );
+
+    testWidgets(
+      'Invalid review comment shows validation error and blocks confirmation',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        const registeredUser = UserProfile(
+          uid: 'reg_user_invalid_test',
+          name: 'Andi Wijaya',
+          email: 'andi@example.com',
+          isGuest: false,
+        );
+
+        final place = PlaceMockData.places.first;
+        final reviewRepo = ReviewRepository();
+        addTearDown(reviewRepo.clearAll);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              currentUserProfileProvider.overrideWith(
+                (ref) => Stream.value(registeredUser),
+              ),
+              reviewRepositoryProvider.overrideWithValue(reviewRepo),
+            ],
+            child: MaterialApp(home: PlaceDetailScreen(place: place)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final writeReviewBtn = find.widgetWithText(
+          ElevatedButton,
+          'Tulis Review',
+        );
+        await tester.ensureVisible(writeReviewBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(writeReviewBtn);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField), 'ok');
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Kirim Review'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Komentar review minimal berisi 3 karakter.'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Apakah kamu yakin ingin mengirim review ini?'),
+          findsNothing,
+        );
+        expect(
+          await reviewRepo.getUserReview(place.id, registeredUser.uid),
+          isNull,
+        );
+      },
+    );
+
+    testWidgets(
+      'Review submission prevents duplicate submissions while saving is in progress',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        const registeredUser = UserProfile(
+          uid: 'reg_user_double_submit_test',
+          name: 'Dewi Lestari',
+          email: 'dewi@example.com',
+          isGuest: false,
+        );
+
+        final place = PlaceMockData.places.first;
+        final completer = Completer<void>();
+        final reviewRepo = _SlowPublishReviewRepository(completer);
+        addTearDown(reviewRepo.clearAll);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              currentUserProfileProvider.overrideWith(
+                (ref) => Stream.value(registeredUser),
+              ),
+              reviewRepositoryProvider.overrideWithValue(reviewRepo),
+            ],
+            child: MaterialApp(home: PlaceDetailScreen(place: place)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final writeReviewBtn = find.widgetWithText(
+          ElevatedButton,
+          'Tulis Review',
+        );
+        await tester.ensureVisible(writeReviewBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(writeReviewBtn);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byType(TextField),
+          'Kopi enak dan suasana sangat kondusif untuk skripsi.',
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Kirim Review'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Ya, Kirim'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // Saving in progress: loading spinner shown specifically on Ya, Kirim inside AlertDialog, 1 call only
+        expect(reviewRepo.publishCallCount, equals(1));
+        expect(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsOneWidget,
+        );
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+        // Complete save and verify normal closure and feedback
+        completer.complete();
+        await tester.pumpAndSettle();
+
+        expect(reviewRepo.publishCallCount, equals(1));
+        expect(find.text('Review berhasil dipublikasikan!'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Confirmation dialog stops loading spinner and shows error when save fails',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        const registeredUser = UserProfile(
+          uid: 'reg_user_fail_submit',
+          name: 'Raka Pratama',
+          email: 'raka@example.com',
+          isGuest: false,
+        );
+
+        final place = PlaceMockData.places.first;
+        final completer = Completer<void>();
+        final reviewRepo = _SlowPublishReviewRepository(completer);
+        addTearDown(reviewRepo.clearAll);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              currentUserProfileProvider.overrideWith(
+                (ref) => Stream.value(registeredUser),
+              ),
+              reviewRepositoryProvider.overrideWithValue(reviewRepo),
+            ],
+            child: MaterialApp(home: PlaceDetailScreen(place: place)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final writeReviewBtn = find.widgetWithText(
+          ElevatedButton,
+          'Tulis Review',
+        );
+        await tester.ensureVisible(writeReviewBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(writeReviewBtn);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byType(TextField),
+          'Colokan tersedia di hampir setiap sudut ruangan.',
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Kirim Review'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Ya, Kirim'));
+        await tester.pump();
+
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+        completer.completeError(const ReviewException('Koneksi terputus'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.text('Ya, Kirim'), findsOneWidget);
+        expect(
+          find.textContaining('Gagal menyimpan review: Koneksi terputus'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'Deleting own review handles repository error gracefully without uncaught exception',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final registeredUser = UserProfile(
+          uid: 'user_delete_err',
+          name: 'Dina',
+          email: 'dina@kampus.ac.id',
+          isGuest: false,
+        );
+        final place = PlaceMockData.places.first;
+        final existing = PlaceReviewModel(
+          id: 'user_delete_err',
+          placeId: place.id,
+          userId: 'user_delete_err',
+          userName: 'Dina',
+          rating: 4.5,
+          comment: 'Tempat oke untuk nugas sore.',
+          createdAt: DateTime.now(),
+        );
+        final reviewRepo = _FailingDeleteReviewRepository(existing);
+        addTearDown(reviewRepo.clearAll);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              currentUserProfileProvider.overrideWith(
+                (ref) => Stream.value(registeredUser),
+              ),
+              reviewRepositoryProvider.overrideWithValue(reviewRepo),
+            ],
+            child: MaterialApp(home: PlaceDetailScreen(place: place)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final editReviewBtn = find.widgetWithText(
+          ElevatedButton,
+          'Edit Review',
+        );
+        await tester.ensureVisible(editReviewBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(editReviewBtn);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byIcon(Icons.delete_outline_rounded));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Hapus'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('Gagal menghapus review:'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
+}
+
+class _FailingDeleteReviewRepository extends ReviewRepository {
+  final PlaceReviewModel _existing;
+  _FailingDeleteReviewRepository(this._existing);
+
+  @override
+  Stream<List<PlaceReviewModel>> streamReviews(
+    String placeId, {
+    int limit = 20,
+    List<PlaceReview>? mockFallback,
+  }) => Stream.value([_existing]);
+
+  @override
+  Future<void> deleteReview({
+    required String placeId,
+    required String userId,
+  }) async {
+    throw const ReviewException('Firestore tidak terjangkau');
+  }
+}
+
+class _SlowPublishReviewRepository extends ReviewRepository {
+  final Completer<void> _gate;
+  int publishCallCount = 0;
+
+  _SlowPublishReviewRepository(this._gate);
+
+  @override
+  Future<PlaceReviewModel> publishReview({
+    required String placeId,
+    required UserProfile user,
+    required double rating,
+    required String comment,
+    String? visitPurpose,
+    double? wifiRating,
+    double? outletRating,
+    double? comfortRating,
+    double? noiseRating,
+    double? priceValueRating,
+  }) async {
+    publishCallCount++;
+    await _gate.future;
+    return super.publishReview(
+      placeId: placeId,
+      user: user,
+      rating: rating,
+      comment: comment,
+      visitPurpose: visitPurpose,
+      wifiRating: wifiRating,
+      outletRating: outletRating,
+      comfortRating: comfortRating,
+      noiseRating: noiseRating,
+      priceValueRating: priceValueRating,
+    );
+  }
 }

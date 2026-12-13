@@ -7,6 +7,9 @@ import 'auth_provider.dart';
 
 const String _kLocalSessionUserId = 'local_session_user';
 
+/// Tracks place IDs whose bookmark state is currently being persisted.
+final savingBookmarkIdsProvider = StateProvider<Set<String>>((ref) => const {});
+
 final savedPlacesRepositoryProvider = Provider<SavedPlacesRepository>((ref) {
   final repo = SavedPlacesRepository();
   ref.onDispose(() {
@@ -52,7 +55,25 @@ class SavedPlacesController extends StateNotifier<AsyncValue<void>> {
   SavedPlacesController(this._repository, this._ref)
     : super(const AsyncValue.data(null));
 
+  void _setSaving(String placeId, bool saving) {
+    if (!mounted) return;
+    final current = _ref.read(savingBookmarkIdsProvider);
+    if (saving) {
+      _ref.read(savingBookmarkIdsProvider.notifier).state = {
+        ...current,
+        placeId,
+      };
+    } else {
+      final updated = Set<String>.from(current)..remove(placeId);
+      _ref.read(savingBookmarkIdsProvider.notifier).state = updated;
+    }
+  }
+
   Future<bool> toggleSave(Place place) async {
+    if (_ref.read(savingBookmarkIdsProvider).contains(place.id)) {
+      return place.isSaved;
+    }
+    _setSaving(place.id, true);
     state = const AsyncValue.loading();
     try {
       final user = _ref.read(currentUserProfileProvider).valueOrNull;
@@ -66,10 +87,16 @@ class SavedPlacesController extends StateNotifier<AsyncValue<void>> {
     } catch (e, st) {
       state = AsyncValue.error(e, st);
       rethrow;
+    } finally {
+      _setSaving(place.id, false);
     }
   }
 
   Future<bool> setSaved(Place place, bool shouldSave) async {
+    if (_ref.read(savingBookmarkIdsProvider).contains(place.id)) {
+      return place.isSaved;
+    }
+    _setSaving(place.id, true);
     state = const AsyncValue.loading();
     try {
       final user = _ref.read(currentUserProfileProvider).valueOrNull;
@@ -86,6 +113,8 @@ class SavedPlacesController extends StateNotifier<AsyncValue<void>> {
     } catch (e, st) {
       state = AsyncValue.error(e, st);
       rethrow;
+    } finally {
+      _setSaving(place.id, false);
     }
   }
 }

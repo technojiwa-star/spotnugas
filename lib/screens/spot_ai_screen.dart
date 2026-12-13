@@ -45,6 +45,13 @@ class _SpotAIScreenState extends ConsumerState<SpotAIScreen> {
     }
   }
 
+  @override
+  void dispose() {
+    _inputController.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadActivePlaces() async {
     final generation = ++_locationLoadGeneration;
     try {

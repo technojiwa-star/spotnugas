@@ -116,7 +116,14 @@ class SavedPlacesRepository {
 
     if (_isFirebaseReady) {
       try {
-        await _userSavedCol(userId).doc(place.id).set(item.toMap());
+        final docRef = _userSavedCol(userId).doc(place.id);
+        bool alreadyExists = false;
+        try {
+          alreadyExists = (await docRef.get()).exists;
+        } catch (_) {}
+        if (!alreadyExists) {
+          await docRef.set(item.toMap());
+        }
       } catch (e) {
         debugPrint('savePlace Firestore write error: $e');
         // Offline persistence handles queuing if enabled

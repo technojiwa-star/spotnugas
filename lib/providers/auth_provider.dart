@@ -12,13 +12,37 @@ final authStateProvider = StreamProvider<User?>((ref) {
   return authRepo.authStateChanges;
 });
 
+UserProfile _fallbackProfileFromAuthUser(User user) {
+  final isGuest = user.isAnonymous;
+  final fallbackName = isGuest
+      ? 'Tamu SpotNugas'
+      : (user.displayName != null && user.displayName!.trim().isNotEmpty)
+      ? user.displayName!.trim()
+      : (user.email != null && user.email!.contains('@')
+            ? user.email!.split('@').first
+            : 'Pengguna SpotNugas');
+  return UserProfile(
+    uid: user.uid,
+    name: fallbackName,
+    email: isGuest ? null : user.email,
+    photoUrl: user.photoURL,
+    role: 'user',
+    isGuest: isGuest,
+    onboardingCompleted: true,
+  );
+}
+
 final currentUserProfileProvider = StreamProvider<UserProfile?>((ref) {
   final user = ref.watch(authStateProvider).valueOrNull;
   if (user == null) {
     return Stream.value(null);
   }
   final authRepo = ref.watch(authRepositoryProvider);
-  return authRepo.userProfileStream(user.uid);
+  final fallback = _fallbackProfileFromAuthUser(user);
+  return authRepo
+      .userProfileStream(user.uid)
+      .map((profile) => profile ?? fallback)
+      .handleError((_, _) => fallback);
 });
 
 class AuthController extends StateNotifier<AsyncValue<UserProfile?>> {

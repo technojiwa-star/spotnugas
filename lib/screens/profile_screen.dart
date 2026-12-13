@@ -8,7 +8,9 @@ import '../models/saved_place_item.dart';
 import '../models/user_profile.dart';
 import '../providers/auth_provider.dart';
 import '../providers/location_provider.dart';
+import '../providers/review_provider.dart';
 import '../providers/saved_places_provider.dart';
+import '../widgets/owned_text_controller.dart';
 import 'auth/login_screen.dart';
 import 'place_detail_screen.dart';
 
@@ -38,118 +40,174 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       return;
     }
 
-    final controller = TextEditingController(text: currentDisplayName);
+    bool isSaving = false;
+    String? nameError;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (sheetCtx) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(sheetCtx).viewInsets.bottom,
-        ),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      builder: (sheetCtx) => OwnedTextController(
+        initialText: currentDisplayName,
+        builder: (_, controller) => StatefulBuilder(
+          builder: (_, setSheetState) => Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(sheetCtx).viewInsets.bottom,
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 16),
-                  decoration: BoxDecoration(
-                    color: AppColors.cardBorder,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const Text(
-                'Edit Profil',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textDark,
-                ),
-              ),
-              const SizedBox(height: 14),
-              const Text(
-                'Nama Lengkap',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textDark,
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: controller,
-                decoration: InputDecoration(
-                  hintText: 'Masukkan nama lengkap...',
-                  filled: true,
-                  fillColor: AppColors.lightCreamBackground,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: AppColors.cardBorder),
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 18),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: ElevatedButton(
-                  onPressed: () async {
-                    final newName = controller.text.trim();
-                    if (newName.isEmpty) return;
-                    if (profile != null) {
-                      await ref
-                          .read(authControllerProvider.notifier)
-                          .updateProfileName(
-                            currentProfile: profile,
-                            newName: newName,
-                          );
-                    }
-                    if (mounted) {
-                      setState(() {
-                        _localEditedName = newName;
-                      });
-                    }
-                    if (!sheetCtx.mounted) return;
-                    Navigator.pop(sheetCtx);
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Profil berhasil diperbarui!'),
-                        backgroundColor: AppColors.primaryTealDark,
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primaryTeal,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: AppColors.cardBorder,
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-                  child: const Text(
-                    'Simpan Perubahan',
-                    style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+                const Text(
+                  'Edit Profil',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textDark,
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 14),
+                const Text(
+                  'Nama Lengkap',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textDark,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: controller,
+                  enabled: !isSaving,
+                  onChanged: (_) {
+                    if (nameError != null) {
+                      setSheetState(() => nameError = null);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    hintText: 'Masukkan nama lengkap...',
+                    errorText: nameError,
+                    filled: true,
+                    fillColor: AppColors.lightCreamBackground,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: AppColors.cardBorder),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton(
+                    onPressed: isSaving
+                        ? null
+                        : () async {
+                            if (isSaving) return;
+                            final newName = controller.text.trim();
+                            if (newName.isEmpty) {
+                              setSheetState(
+                                () => nameError = 'Nama lengkap tidak boleh kosong.',
+                              );
+                              return;
+                            }
+                            setSheetState(() {
+                              nameError = null;
+                              isSaving = true;
+                            });
+                            try {
+                              if (profile != null) {
+                                final updated = await ref
+                                    .read(authControllerProvider.notifier)
+                                    .updateProfileName(
+                                      currentProfile: profile,
+                                      newName: newName,
+                                    );
+                                if (updated == null) {
+                                  final authErr = ref.read(
+                                    authControllerProvider,
+                                  );
+                                  if (authErr.hasError) {
+                                    throw authErr.error!;
+                                  }
+                                }
+                              }
+                              if (mounted) {
+                                setState(() {
+                                  _localEditedName = newName;
+                                });
+                              }
+                              if (!sheetCtx.mounted) return;
+                              Navigator.pop(sheetCtx);
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Profil berhasil diperbarui!'),
+                                  backgroundColor: AppColors.primaryTealDark,
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            } catch (e) {
+                              if (sheetCtx.mounted) {
+                                setSheetState(() => isSaving = false);
+                              }
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Gagal memperbarui profil: $e'),
+                                  backgroundColor: Colors.redAccent,
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            }
+                          },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primaryTeal,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: isSaving
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text(
+                            'Simpan Perubahan',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
+      ),
       ),
     );
   }
@@ -502,7 +560,25 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             onPressed: () async {
               Navigator.pop(dialogContext);
               ref.read(savedPlacesRepositoryProvider).clearAll();
-              await ref.read(authRepositoryProvider).signOut();
+              ref.read(reviewRepositoryProvider).clearAll();
+              if (mounted) {
+                setState(() {
+                  _localEditedName = null;
+                });
+              }
+              try {
+                await ref.read(authRepositoryProvider).signOut();
+              } catch (e) {
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Gagal keluar dari akun: $e'),
+                    backgroundColor: Colors.redAccent,
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+                return;
+              }
               if (!context.mounted) return;
               Navigator.pushAndRemoveUntil(
                 context,
@@ -528,26 +604,42 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final authStateAsync = ref.watch(authStateProvider);
     final profileAsync = ref.watch(currentUserProfileProvider);
     final profile = profileAsync.valueOrNull;
+    final isProfileLoading =
+        profile == null &&
+        _localEditedName == null &&
+        (authStateAsync.isLoading || profileAsync.isLoading);
 
-    final savedItems = ref
-        .watch(savedPlacesStreamProvider)
-        .maybeWhen(
-          data: (items) => items,
-          orElse: () => const <SavedPlaceItem>[],
-        );
+    final savedPlacesAsync = ref.watch(savedPlacesStreamProvider);
+    final savedItems = savedPlacesAsync.maybeWhen(
+      data: (items) => items,
+      orElse: () => const <SavedPlaceItem>[],
+    );
+    final isSavedCountLoading =
+        savedPlacesAsync.isLoading && savedItems.isEmpty;
     final savedCount = savedItems.isNotEmpty
         ? savedItems.length
         : PlaceMockData.places.where((p) => p.isSaved).length;
 
-    final displayName = _localEditedName ?? profile?.name ?? 'Rian Adiputra';
+    final authUser = authStateAsync.valueOrNull;
+    final fallbackAuthName = authUser == null
+        ? 'Rian Adiputra'
+        : (authUser.isAnonymous
+              ? 'Tamu SpotNugas'
+              : (authUser.displayName?.trim().isNotEmpty == true
+                    ? authUser.displayName!.trim()
+                    : (authUser.email?.split('@').first ?? 'Pengguna SpotNugas')));
+    final displayName = _localEditedName ?? profile?.name ?? fallbackAuthName;
     final displayEmail = profile != null
         ? (profile.isGuest
               ? 'Mode Tamu'
               : (profile.email ?? 'rian.adiputra@student.ac.id'))
-        : 'rian.adiputra@student.ac.id';
-    final isGuest = profile?.isGuest ?? false;
+        : (authUser == null
+              ? 'rian.adiputra@student.ac.id'
+              : (authUser.isAnonymous ? 'Mode Tamu' : (authUser.email ?? '-')));
+    final isGuest = profile?.isGuest ?? (authUser?.isAnonymous ?? false);
     return Scaffold(
       backgroundColor: AppColors.lightCreamBackground,
       appBar: AppBar(
@@ -560,8 +652,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               Icons.settings_outlined,
               color: AppColors.textDark,
             ),
-            onPressed: () =>
-                _showEditProfileModal(context, profile, displayName),
+            onPressed: isProfileLoading
+                ? null
+                : () => _showEditProfileModal(context, profile, displayName),
           ),
         ],
       ),
@@ -586,97 +679,101 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ),
                   ],
                 ),
-                child: Column(
-                  children: [
-                    Stack(
-                      alignment: Alignment.bottomRight,
-                      children: [
-                        Container(
-                          width: 88,
-                          height: 88,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: AppColors.primaryTeal,
-                              width: 3,
-                            ),
-                            image: const DecorationImage(
-                              image: AssetImage('assets/images/kopi-ruang.jpg'),
-                              fit: BoxFit.cover,
-                            ),
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: const BoxDecoration(
-                            color: AppColors.primaryTeal,
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.verified_rounded,
-                            color: Colors.white,
-                            size: 18,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      displayName,
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textDark,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      displayEmail,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: AppColors.textMuted,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.primaryTealSurface,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+                child: isProfileLoading
+                    ? _buildProfileHeaderSkeleton()
+                    : Column(
                         children: [
-                          Icon(
-                            isGuest
-                                ? Icons.explore_rounded
-                                : Icons.workspace_premium_rounded,
-                            size: 14,
-                            color: AppColors.primaryTeal,
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              isGuest
-                                  ? 'Mode Tamu • Jelajah SpotNugas'
-                                  : 'Nugas Explorer Lv. 4 • Mahasiswa UGM',
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.primaryTealDark,
+                          Stack(
+                            alignment: Alignment.bottomRight,
+                            children: [
+                              Container(
+                                width: 88,
+                                height: 88,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: AppColors.primaryTeal,
+                                    width: 3,
+                                  ),
+                                  image: const DecorationImage(
+                                    image: AssetImage(
+                                      'assets/images/kopi-ruang.jpg',
+                                    ),
+                                    fit: BoxFit.cover,
+                                  ),
+                                ),
                               ),
-                              overflow: TextOverflow.ellipsis,
+                              Container(
+                                padding: const EdgeInsets.all(4),
+                                decoration: const BoxDecoration(
+                                  color: AppColors.primaryTeal,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.verified_rounded,
+                                  color: Colors.white,
+                                  size: 18,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            displayName,
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textDark,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            displayEmail,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: AppColors.textMuted,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.primaryTealSurface,
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  isGuest
+                                      ? Icons.explore_rounded
+                                      : Icons.workspace_premium_rounded,
+                                  size: 14,
+                                  color: AppColors.primaryTeal,
+                                ),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    isGuest
+                                        ? 'Mode Tamu • Jelajah SpotNugas'
+                                        : 'Nugas Explorer Lv. 4 • Mahasiswa UGM',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.primaryTealDark,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
-                    ),
-                  ],
-                ),
               ),
               const SizedBox(height: 16),
 
@@ -696,7 +793,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     _buildStatItem('14', 'Review', Icons.rate_review_outlined),
                     _buildStatDivider(),
                     _buildStatItem(
-                      '$savedCount',
+                      isSavedCountLoading ? '...' : '$savedCount',
                       'Tempat Tersimpan',
                       Icons.bookmark_border_rounded,
                     ),
@@ -724,8 +821,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       context,
                       'Edit Profil',
                       Icons.person_outline_rounded,
-                      onTap: () =>
-                          _showEditProfileModal(context, profile, displayName),
+                      onTap: isProfileLoading
+                          ? null
+                          : () => _showEditProfileModal(
+                              context,
+                              profile,
+                              displayName,
+                            ),
                     ),
                     _buildDivider(),
                     _buildMenuItem(
@@ -822,6 +924,39 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildProfileHeaderSkeleton() {
+    Widget bar(double width, double height, {double radius = 8}) {
+      return Container(
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          color: AppColors.lightCream,
+          borderRadius: BorderRadius.circular(radius),
+        ),
+      );
+    }
+
+    return Column(
+      key: const Key('profile_header_skeleton'),
+      children: [
+        Container(
+          width: 88,
+          height: 88,
+          decoration: const BoxDecoration(
+            color: AppColors.lightCream,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(height: 14),
+        bar(160, 20),
+        const SizedBox(height: 8),
+        bar(190, 14),
+        const SizedBox(height: 12),
+        bar(210, 28, radius: 20),
+      ],
     );
   }
 

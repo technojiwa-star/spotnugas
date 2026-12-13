@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../constants/app_colors.dart';
 import '../data/dummy_data.dart';
 import '../models/place.dart';
+import '../models/saved_place_item.dart';
 import '../providers/location_provider.dart';
 import '../providers/place_provider.dart';
 import '../providers/saved_places_provider.dart';
@@ -121,16 +122,29 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
     );
   }
 
-  Future<void> _toggleBookmark(Place place) async {
-    final nextSaved = !place.isSaved;
-    setState(() {
-      place.isSaved = nextSaved;
-    });
+  Future<void> _toggleBookmark(Place place, {bool? currentSaved}) async {
+    if (ref.read(savingBookmarkIdsProvider).contains(place.id)) return;
+    final nextSaved = !(currentSaved ?? place.isSaved);
     try {
       await ref
           .read(savedPlacesControllerProvider.notifier)
           .setSaved(place, nextSaved);
-    } catch (_) {}
+      if (mounted) {
+        setState(() {
+          place.isSaved = nextSaved;
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal memperbarui tersimpan: $e'),
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -155,6 +169,12 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
       }
     });
     final location = ref.watch(currentLocationProvider);
+    final savingBookmarkIds = ref.watch(savingBookmarkIdsProvider);
+    final savedItems = ref.watch(savedPlacesStreamProvider).maybeWhen(
+      data: (items) => items,
+      orElse: () => const <SavedPlaceItem>[],
+    );
+    final savedIds = savedItems.map((i) => i.placeId).toSet();
 
     return Scaffold(
       backgroundColor: AppColors.lightCreamBackground,
@@ -385,11 +405,21 @@ class _SearchResultsScreenState extends ConsumerState<SearchResultsScreen> {
                       itemCount: _filteredPlaces.length,
                       itemBuilder: (context, index) {
                         final place = _filteredPlaces[index];
+                        final currentSaved = place.isGeoapify
+                            ? savedIds.contains(place.id)
+                            : (savedIds.contains(place.id) || place.isSaved);
                         return PlaceCard(
                           place: place,
                           cardType: PlaceCardType.vertical,
+                          isSavedOverride: currentSaved,
+                          isBookmarkLoading: savingBookmarkIds.contains(
+                            place.id,
+                          ),
                           onTap: () => _openPlaceDetail(place),
-                          onBookmarkToggle: () => _toggleBookmark(place),
+                          onBookmarkToggle: () => _toggleBookmark(
+                            place,
+                            currentSaved: currentSaved,
+                          ),
                         );
                       },
                     ),

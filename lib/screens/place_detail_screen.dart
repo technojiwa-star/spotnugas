@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -9,6 +10,8 @@ import '../providers/auth_provider.dart';
 import '../providers/review_provider.dart';
 import '../providers/saved_places_provider.dart';
 import '../widgets/facility_chip.dart';
+import '../widgets/owned_text_controller.dart';
+import '../widgets/place_card.dart';
 import '../widgets/skor_nugas_badge.dart';
 import 'auth/login_screen.dart';
 import 'spot_ai_screen.dart';
@@ -87,6 +90,7 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
     PlaceReviewModel? existingReview,
     required String placeId,
   }) {
+    if (ref.read(reviewControllerProvider).isLoading) return;
     final user = ref.read(currentUserProfileProvider).valueOrNull;
     if (user == null || user.isGuest) {
       _showGuestReviewBlockedDialog();
@@ -94,15 +98,14 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
     }
 
     double currentRating = existingReview?.rating ?? 5.0;
-    final commentController = TextEditingController(
-      text: existingReview?.comment ?? '',
-    );
     String selectedPurpose =
         existingReview?.visitPurpose ?? 'Skripsi / Belajar';
     double wifiScore = existingReview?.wifiRating ?? 4.5;
     double outletScore = existingReview?.outletRating ?? 4.5;
     double comfortScore = existingReview?.comfortRating ?? 4.5;
     double noiseScore = existingReview?.noiseRating ?? 4.0;
+    bool isSubmitting = false;
+    String? inlineError;
 
     showModalBottomSheet(
       context: context,
@@ -111,8 +114,10 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (sheetCtx) => StatefulBuilder(
-        builder: (ctx, setSheetState) {
+      builder: (sheetCtx) => OwnedTextController(
+        initialText: existingReview?.comment ?? '',
+        builder: (_, commentController) => StatefulBuilder(
+          builder: (ctx, setSheetState) {
           return Padding(
             padding: EdgeInsets.only(
               left: 20,
@@ -147,42 +152,57 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
                             Icons.delete_outline_rounded,
                             color: Colors.red,
                           ),
-                          onPressed: () async {
-                            final confirm = await showDialog<bool>(
-                              context: ctx,
-                              builder: (dCtx) => AlertDialog(
-                                title: const Text('Hapus Review?'),
-                                content: const Text(
-                                  'Review kamu akan dihapus permanen.',
-                                ),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(dCtx, false),
-                                    child: const Text('Batal'),
-                                  ),
-                                  ElevatedButton(
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: Colors.red,
+                          onPressed: isSubmitting
+                              ? null
+                              : () async {
+                                  final confirm = await showDialog<bool>(
+                                    context: ctx,
+                                    builder: (dCtx) => AlertDialog(
+                                      title: const Text('Hapus Review?'),
+                                      content: const Text(
+                                        'Review kamu akan dihapus permanen.',
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.pop(dCtx, false),
+                                          child: const Text('Batal'),
+                                        ),
+                                        ElevatedButton(
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: Colors.red,
+                                          ),
+                                          onPressed: () =>
+                                              Navigator.pop(dCtx, true),
+                                          child: const Text('Hapus'),
+                                        ),
+                                      ],
                                     ),
-                                    onPressed: () => Navigator.pop(dCtx, true),
-                                    child: const Text('Hapus'),
-                                  ),
-                                ],
-                              ),
-                            );
-                            if (confirm == true) {
+                                  );
+                                  if (confirm == true) {
                               if (!sheetCtx.mounted) return;
                               Navigator.pop(sheetCtx);
-                              await ref
-                                  .read(reviewControllerProvider.notifier)
-                                  .deleteReview(placeId: placeId);
-                              if (!mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Review berhasil dihapus'),
-                                  behavior: SnackBarBehavior.floating,
-                                ),
-                              );
+                              try {
+                                await ref
+                                    .read(reviewControllerProvider.notifier)
+                                    .deleteReview(placeId: placeId);
+                                if (!mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Review berhasil dihapus'),
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                              } catch (e) {
+                                if (!mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Gagal menghapus review: $e'),
+                                    backgroundColor: Colors.redAccent,
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                              }
                             }
                           },
                         ),
@@ -316,6 +336,13 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
                     controller: commentController,
                     maxLines: 3,
                     maxLength: 2000,
+                    onChanged: (_) {
+                      if (inlineError != null) {
+                        setSheetState(() {
+                          inlineError = null;
+                        });
+                      }
+                    },
                     decoration: InputDecoration(
                       hintText:
                           'Tulis pengalaman nugasmu (kecepatan wifi, posisi colokan, dll)...',
@@ -338,87 +365,152 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
                       ),
                     ),
                   ),
+                  if (inlineError != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.redAccent.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: Colors.redAccent.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            color: Colors.redAccent,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              inlineError!,
+                              style: const TextStyle(
+                                color: Colors.redAccent,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 16),
 
                   // Submit Button
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton(
-                      onPressed: () async {
-                        final text = commentController.text.trim();
-                        if (text.length < 3) {
-                          ScaffoldMessenger.of(sheetCtx).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Komentar review minimal berisi 3 karakter.',
-                              ),
-                              backgroundColor: Colors.redAccent,
-                            ),
-                          );
-                          return;
-                        }
+                      onPressed: isSubmitting
+                          ? null
+                          : () async {
+                              if (isSubmitting ||
+                                  ref
+                                      .read(reviewControllerProvider)
+                                      .isLoading) {
+                                return;
+                              }
 
-                        Navigator.pop(sheetCtx);
+                              String? validateCommentText(String raw) {
+                                final cleaned = raw.trim();
+                                if (cleaned.length < 3) {
+                                  return 'Komentar review minimal berisi 3 karakter.';
+                                }
+                                return null;
+                              }
 
-                        try {
-                          if (existingReview != null) {
-                            await ref
-                                .read(reviewControllerProvider.notifier)
-                                .editReview(
-                                  placeId: placeId,
-                                  existingReview: existingReview,
-                                  rating: currentRating,
-                                  comment: text,
-                                  visitPurpose: selectedPurpose,
-                                  wifiRating: wifiScore,
-                                  outletRating: outletScore,
-                                  comfortRating: comfortScore,
-                                  noiseRating: noiseScore,
-                                );
-                            if (!mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Review berhasil diperbarui!'),
-                                behavior: SnackBarBehavior.floating,
-                                backgroundColor: AppColors.primaryTealDark,
-                                duration: Duration(seconds: 4),
-                              ),
-                            );
-                          } else {
-                            await ref
-                                .read(reviewControllerProvider.notifier)
-                                .submitReview(
-                                  placeId: placeId,
-                                  rating: currentRating,
-                                  comment: text,
-                                  visitPurpose: selectedPurpose,
-                                  wifiRating: wifiScore,
-                                  outletRating: outletScore,
-                                  comfortRating: comfortScore,
-                                  noiseRating: noiseScore,
-                                );
-                            if (!mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Review berhasil dipublikasikan!',
+                              final initialValidation = validateCommentText(
+                                commentController.text,
+                              );
+                              if (initialValidation != null) {
+                                setSheetState(() {
+                                  inlineError = initialValidation;
+                                });
+                                return;
+                              }
+
+                              final text = commentController.text.trim();
+                              final isEdit = existingReview != null;
+                              setSheetState(() {
+                                inlineError = null;
+                                isSubmitting = true;
+                              });
+
+                              final confirmed =
+                                  await _showReviewConfirmationDialog(
+                                    context: ctx,
+                                    rating: currentRating,
+                                    comment: text,
+                                    onConfirmSubmit: () async {
+                                      if (isEdit) {
+                                        await ref
+                                            .read(
+                                              reviewControllerProvider.notifier,
+                                            )
+                                            .editReview(
+                                              placeId: placeId,
+                                              existingReview: existingReview,
+                                              rating: currentRating,
+                                              comment: text,
+                                              visitPurpose: selectedPurpose,
+                                              wifiRating: wifiScore,
+                                              outletRating: outletScore,
+                                              comfortRating: comfortScore,
+                                              noiseRating: noiseScore,
+                                            );
+                                      } else {
+                                        await ref
+                                            .read(
+                                              reviewControllerProvider.notifier,
+                                            )
+                                            .submitReview(
+                                              placeId: placeId,
+                                              rating: currentRating,
+                                              comment: text,
+                                              visitPurpose: selectedPurpose,
+                                              wifiRating: wifiScore,
+                                              outletRating: outletScore,
+                                              comfortRating: comfortScore,
+                                              noiseRating: noiseScore,
+                                            );
+                                      }
+                                    },
+                                  );
+
+                              if (sheetCtx.mounted) {
+                                setSheetState(() {
+                                  isSubmitting = false;
+                                });
+                              }
+
+                              if (confirmed != true) {
+                                return;
+                              }
+
+                              if (sheetCtx.mounted) {
+                                Navigator.pop(sheetCtx);
+                              }
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    isEdit
+                                        ? 'Review berhasil diperbarui!'
+                                        : 'Review berhasil dipublikasikan!',
+                                  ),
+                                  behavior: SnackBarBehavior.floating,
+                                  backgroundColor: AppColors.primaryTealDark,
+                                  duration: const Duration(seconds: 4),
                                 ),
-                                behavior: SnackBarBehavior.floating,
-                                backgroundColor: AppColors.primaryTealDark,
-                                duration: Duration(seconds: 4),
-                              ),
-                            );
-                          }
-                        } catch (e) {
-                          if (!mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Gagal menyimpan review: $e'),
-                              backgroundColor: Colors.redAccent,
-                            ),
-                          );
-                        }
-                      },
+                              );
+                            },
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.primaryTeal,
                         foregroundColor: Colors.white,
@@ -443,6 +535,236 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
             ),
           );
         },
+      ),
+      ),
+    );
+  }
+
+  /// Displays a confirmation dialog showing a summary of rating and comment
+  /// and keeps a loading spinner on "Ya, Kirim" while saving to Firestore.
+  Future<bool?> _showReviewConfirmationDialog({
+    required BuildContext context,
+    required double rating,
+    required String comment,
+    required Future<void> Function() onConfirmSubmit,
+  }) {
+    bool isDialogSubmitting = false;
+    String? dialogError;
+
+    return showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (_, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          backgroundColor: Colors.white,
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: 24,
+          ),
+          titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 20,
+            vertical: 0,
+          ),
+          actionsPadding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          actionsOverflowButtonSpacing: 8,
+          actionsOverflowDirection: VerticalDirection.down,
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryTeal.withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.rate_review_outlined,
+                  color: AppColors.primaryTeal,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Konfirmasi Review',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textDark,
+                  ),
+                  softWrap: true,
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Apakah kamu yakin ingin mengirim review ini?',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: AppColors.textBody,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.lightCreamBackground,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.cardBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.star_rounded,
+                            size: 18,
+                            color: AppColors.starGold,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Rating: ${rating.toStringAsFixed(1)} / 5.0',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textDark,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Komentar:',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        comment,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: AppColors.textBody,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (dialogError != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.redAccent.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: Colors.redAccent.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Text(
+                      dialogError!,
+                      style: const TextStyle(
+                        color: Colors.redAccent,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: isDialogSubmitting
+                  ? null
+                  : () => Navigator.pop(dialogCtx, false),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+              ),
+              child: const Text(
+                'Periksa Lagi',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textMuted,
+                ),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: isDialogSubmitting
+                  ? null
+                  : () async {
+                      if (isDialogSubmitting ||
+                          ref.read(reviewControllerProvider).isLoading) {
+                        return;
+                      }
+                      setDialogState(() {
+                        isDialogSubmitting = true;
+                        dialogError = null;
+                      });
+                      try {
+                        await onConfirmSubmit();
+                        if (dialogCtx.mounted) {
+                          Navigator.pop(dialogCtx, true);
+                        }
+                      } catch (e) {
+                        if (dialogCtx.mounted) {
+                          setDialogState(() {
+                            isDialogSubmitting = false;
+                            dialogError = 'Gagal menyimpan review: $e';
+                          });
+                        }
+                      }
+                    },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primaryTeal,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                elevation: 0,
+              ),
+              child: isDialogSubmitting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text(
+                      'Ya, Kirim',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -529,6 +851,10 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
       data: (saved) => saved,
       orElse: () => _isSavedLocal,
     );
+    final isReviewSubmitting = ref.watch(reviewControllerProvider).isLoading;
+    final isBookmarkLoading = ref
+        .watch(savingBookmarkIdsProvider)
+        .contains(place.id);
 
     return Scaffold(
       backgroundColor: AppColors.lightCreamBackground,
@@ -567,39 +893,72 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
                       shape: BoxShape.circle,
                     ),
                     child: IconButton(
-                      icon: Icon(
-                        isCurrentlySaved
-                            ? Icons.bookmark_rounded
-                            : Icons.bookmark_border_rounded,
-                        color: isCurrentlySaved
-                            ? AppColors.terracottaBrown
-                            : Colors.white,
-                        size: 20,
-                      ),
-                      onPressed: () async {
-                        setState(() {
-                          _isSavedLocal = !isCurrentlySaved;
-                          widget.place.isSaved = _isSavedLocal;
-                        });
-                        try {
-                          await ref
-                              .read(savedPlacesControllerProvider.notifier)
-                              .setSaved(place, _isSavedLocal);
-                        } catch (_) {}
-
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              _isSavedLocal
-                                  ? '${place.name} disimpan ke Tersimpan'
-                                  : '${place.name} dihapus dari Tersimpan',
+                      icon: isBookmarkLoading
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Icon(
+                              isCurrentlySaved
+                                  ? Icons.bookmark_rounded
+                                  : Icons.bookmark_border_rounded,
+                              color: isCurrentlySaved
+                                  ? AppColors.terracottaBrown
+                                  : Colors.white,
+                              size: 20,
                             ),
-                            behavior: SnackBarBehavior.floating,
-                            backgroundColor: AppColors.primaryTealDark,
-                          ),
-                        );
-                      },
+                      onPressed: isBookmarkLoading
+                          ? null
+                          : () async {
+                              if (ref
+                                  .read(savingBookmarkIdsProvider)
+                                  .contains(place.id)) {
+                                return;
+                              }
+                              final nextSaved = !isCurrentlySaved;
+                              try {
+                                await ref
+                                    .read(
+                                      savedPlacesControllerProvider.notifier,
+                                    )
+                                    .setSaved(place, nextSaved);
+                                if (mounted) {
+                                  setState(() {
+                                    _isSavedLocal = nextSaved;
+                                    widget.place.isSaved = nextSaved;
+                                  });
+                                }
+                              } catch (e) {
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'Gagal memperbarui tersimpan: $e',
+                                    ),
+                                    backgroundColor: Colors.redAccent,
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                                return;
+                              }
+
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    nextSaved
+                                        ? '${place.name} disimpan ke Tersimpan'
+                                        : '${place.name} dihapus dari Tersimpan',
+                                  ),
+                                  behavior: SnackBarBehavior.floating,
+                                  backgroundColor: AppColors.primaryTealDark,
+                                ),
+                              );
+                            },
                     ),
                   ),
                 ],
@@ -865,7 +1224,9 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                place.address ?? '',
+                                (place.address ?? '').trim().isNotEmpty
+                                    ? place.address!
+                                    : 'Alamat belum tersedia',
                                 style: const TextStyle(
                                   fontSize: 13,
                                   color: AppColors.textBody,
@@ -1026,10 +1387,12 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
                             ),
                           ),
                           ElevatedButton.icon(
-                            onPressed: () => _openReviewModal(
-                              existingReview: myReview,
-                              placeId: place.id,
-                            ),
+                            onPressed: isReviewSubmitting
+                                ? null
+                                : () => _openReviewModal(
+                                    existingReview: myReview,
+                                    placeId: place.id,
+                                  ),
                             icon: Icon(
                               myReview != null
                                   ? Icons.edit_note_rounded
@@ -1403,7 +1766,7 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
   }
 
   Widget _buildGalleryPlaceholder() {
-    return Container(
+    Widget iconFallback() => Container(
       color: AppColors.primaryTealDark,
       child: Center(
         child: Column(
@@ -1427,6 +1790,17 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
         ),
       ),
     );
+
+    if (kIsWeb) {
+      return Image.asset(
+        PlaceCard.webPlaceholderAsset,
+        fit: BoxFit.cover,
+        width: double.infinity,
+        errorBuilder: (_, _, _) => iconFallback(),
+      );
+    }
+
+    return iconFallback();
   }
 }
 

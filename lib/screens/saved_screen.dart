@@ -112,6 +112,7 @@ class _SavedScreenState extends ConsumerState<SavedScreen>
       orElse: () => const <SavedPlaceItem>[],
     );
     final savedIds = savedItems.map((i) => i.placeId).toSet();
+    final savingBookmarkIds = ref.watch(savingBookmarkIdsProvider);
 
     final allSaved = _resolvePlaces(savedItems);
 
@@ -187,17 +188,33 @@ class _SavedScreenState extends ConsumerState<SavedScreen>
               return PlaceCard(
                 place: place,
                 cardType: PlaceCardType.vertical,
+                isBookmarkLoading: savingBookmarkIds.contains(place.id),
                 onTap: () => _openPlaceDetail(place),
                 onBookmarkToggle: () async {
+                  if (ref.read(savingBookmarkIdsProvider).contains(place.id)) {
+                    return;
+                  }
                   final nextSaved = !isItemSaved;
-                  setState(() {
-                    place.isSaved = nextSaved;
-                  });
                   try {
                     await ref
                         .read(savedPlacesControllerProvider.notifier)
                         .setSaved(place, nextSaved);
-                  } catch (_) {}
+                    if (mounted) {
+                      setState(() {
+                        place.isSaved = nextSaved;
+                      });
+                    }
+                  } catch (e) {
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Gagal memperbarui tersimpan: $e'),
+                        backgroundColor: Colors.redAccent,
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                    return;
+                  }
 
                   if (!context.mounted) return;
                   ScaffoldMessenger.of(context).showSnackBar(

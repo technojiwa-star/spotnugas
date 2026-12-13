@@ -450,5 +450,32 @@ void main() {
         expect(toMap.containsKey('photoPaths'), isFalse);
       },
     );
+
+    test(
+      'SavedPlaceItem.toMap enforces firestore.rules length and rating bounds',
+      () {
+        final longName = 'A' * 250;
+        final longAddress = 'B' * 600;
+        final item = SavedPlaceItem(
+          placeId: 'geoapify:bounds_test',
+          name: longName,
+          category: 'C' * 130,
+          image: '',
+          rating: 7.5,
+          priceLabel: 'D' * 70,
+          address: longAddress,
+          savedAt: DateTime.now(),
+          source: 'geoapify',
+        );
+
+        final map = item.toMap();
+        expect((map['name'] as String).length, equals(200));
+        expect((map['category'] as String).length, equals(100));
+        expect((map['priceLabel'] as String).length, equals(50));
+        expect((map['address'] as String).length, equals(500));
+        expect(map['rating'], equals(5.0));
+        expect(map['source'], equals('geoapify'));
+      },
+    );
   });
 }

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../models/place.dart';
 import '../constants/app_colors.dart';
@@ -7,10 +8,16 @@ import 'facility_chip.dart';
 enum PlaceCardType { vertical, horizontal, compactAi }
 
 class PlaceCard extends StatelessWidget {
+  /// Temporary landscape interior fallback photo for Web screenshot documentation.
+  static const String webPlaceholderAsset =
+      'assets/images/dummy-coffee-shop.jpg';
+
   final Place place;
   final PlaceCardType cardType;
   final VoidCallback? onTap;
   final VoidCallback? onBookmarkToggle;
+  final bool isBookmarkLoading;
+  final bool? isSavedOverride;
 
   const PlaceCard({
     super.key,
@@ -18,11 +25,15 @@ class PlaceCard extends StatelessWidget {
     this.cardType = PlaceCardType.vertical,
     this.onTap,
     this.onBookmarkToggle,
+    this.isBookmarkLoading = false,
+    this.isSavedOverride,
   });
+
+  bool get _effectiveIsSaved => isSavedOverride ?? place.isSaved;
 
   Widget _buildImage(double width, double height, {BorderRadius? radius}) {
     final img = place.image;
-    Widget placeholder() => Container(
+    Widget iconPlaceholder() => Container(
       width: width,
       height: height,
       color: AppColors.primaryTealLight,
@@ -34,6 +45,19 @@ class PlaceCard extends StatelessWidget {
         ),
       ),
     );
+
+    Widget placeholder() {
+      if (kIsWeb) {
+        return Image.asset(
+          webPlaceholderAsset,
+          width: width,
+          height: height,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stackTrace) => iconPlaceholder(),
+        );
+      }
+      return iconPlaceholder();
+    }
 
     Widget imageWidget;
     if (img.startsWith('http://') || img.startsWith('https://')) {
@@ -59,6 +83,45 @@ class PlaceCard extends StatelessWidget {
     return ClipRRect(
       borderRadius: radius ?? BorderRadius.circular(16),
       child: imageWidget,
+    );
+  }
+
+  Widget _buildBookmarkButton({
+    required double padding,
+    required double iconSize,
+    required Color backgroundColor,
+    bool withShadow = false,
+  }) {
+    return GestureDetector(
+      onTap: isBookmarkLoading ? null : onBookmarkToggle,
+      child: Container(
+        padding: EdgeInsets.all(padding),
+        decoration: BoxDecoration(
+          color: backgroundColor,
+          shape: BoxShape.circle,
+          boxShadow: withShadow
+              ? [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 4)]
+              : null,
+        ),
+        child: isBookmarkLoading
+            ? SizedBox(
+                width: iconSize,
+                height: iconSize,
+                child: const CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AppColors.primaryTeal,
+                ),
+              )
+            : Icon(
+                _effectiveIsSaved
+                    ? Icons.bookmark_rounded
+                    : Icons.bookmark_border_rounded,
+                color: _effectiveIsSaved
+                    ? AppColors.terracottaBrown
+                    : AppColors.textDark,
+                size: iconSize,
+              ),
+      ),
     );
   }
 
@@ -181,30 +244,11 @@ class PlaceCard extends StatelessWidget {
                 Positioned(
                   top: 10,
                   right: 10,
-                  child: GestureDetector(
-                    onTap: onBookmarkToggle,
-                    child: Container(
-                      padding: const EdgeInsets.all(7),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.9),
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.1),
-                            blurRadius: 4,
-                          ),
-                        ],
-                      ),
-                      child: Icon(
-                        place.isSaved
-                            ? Icons.bookmark_rounded
-                            : Icons.bookmark_border_rounded,
-                        color: place.isSaved
-                            ? AppColors.terracottaBrown
-                            : AppColors.textDark,
-                        size: 20,
-                      ),
-                    ),
+                  child: _buildBookmarkButton(
+                    padding: 7,
+                    iconSize: 20,
+                    backgroundColor: Colors.white.withOpacity(0.9),
+                    withShadow: true,
                   ),
                 ),
                 // Bottom Left on Image: Skor Nugas Badge
@@ -385,24 +429,10 @@ class PlaceCard extends StatelessWidget {
                 Positioned(
                   top: 8,
                   right: 8,
-                  child: GestureDetector(
-                    onTap: onBookmarkToggle,
-                    child: Container(
-                      padding: const EdgeInsets.all(5),
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        place.isSaved
-                            ? Icons.bookmark_rounded
-                            : Icons.bookmark_border_rounded,
-                        color: place.isSaved
-                            ? AppColors.terracottaBrown
-                            : AppColors.textDark,
-                        size: 16,
-                      ),
-                    ),
+                  child: _buildBookmarkButton(
+                    padding: 5,
+                    iconSize: 16,
+                    backgroundColor: Colors.white,
                   ),
                 ),
               ],
@@ -620,6 +650,81 @@ class PlaceCard extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Contextual skeleton placeholder matching [PlaceCardType.vertical] proportions.
+class PlaceCardSkeleton extends StatelessWidget {
+  const PlaceCardSkeleton({super.key});
+
+  Widget _skeletonBox({
+    double? width,
+    required double height,
+    BorderRadius? borderRadius,
+  }) {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: AppColors.lightCream,
+        borderRadius: borderRadius ?? BorderRadius.circular(8),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.cardBorder, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _skeletonBox(
+            width: double.infinity,
+            height: 165,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(19)),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _skeletonBox(width: 190, height: 18),
+                const SizedBox(height: 8),
+                _skeletonBox(width: 140, height: 13),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    _skeletonBox(
+                      width: 72,
+                      height: 24,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    const SizedBox(width: 8),
+                    _skeletonBox(
+                      width: 86,
+                      height: 24,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    const SizedBox(width: 8),
+                    _skeletonBox(
+                      width: 64,
+                      height: 24,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

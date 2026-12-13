@@ -68,18 +68,36 @@ class SavedPlaceItem {
     return SavedPlaceItem.fromMap(doc.data() ?? {}, doc.id);
   }
 
-  /// Client-safe serialization to Firestore map.
+  /// Client-safe serialization to Firestore map matching `firestore.rules` bounds.
   Map<String, dynamic> toMap() {
+    String clampStr(String raw, int maxLen) =>
+        raw.length <= maxLen ? raw : raw.substring(0, maxLen);
+
+    final safeName = clampStr(
+      name.trim().isNotEmpty ? name.trim() : 'Tempat Tanpa Nama',
+      200,
+    );
+    final safeCategory = clampStr(category.trim(), 100);
+    final safeImage = clampStr(image.trim(), 1000);
+    final safeRating = rating.clamp(0.0, 5.0);
+    final safePriceLabel = clampStr(priceLabel.trim(), 50);
+    final safeAddress = address?.trim();
+    final safeSource =
+        (source == 'google' || source == 'geoapify' || source == 'manual')
+        ? source
+        : null;
+
     return {
       'placeId': placeId,
-      'name': name,
-      'category': category,
-      'image': image,
-      'rating': rating,
-      'priceLabel': priceLabel,
-      if (address != null && address!.isNotEmpty) 'address': address,
+      'name': safeName,
+      'category': safeCategory,
+      'image': safeImage,
+      'rating': safeRating,
+      'priceLabel': safePriceLabel,
+      if (safeAddress != null && safeAddress.isNotEmpty)
+        'address': clampStr(safeAddress, 500),
       'savedAt': Timestamp.fromDate(savedAt),
-      if (source != null && source!.isNotEmpty) 'source': source,
+      'source': ?safeSource,
     };
   }
 
